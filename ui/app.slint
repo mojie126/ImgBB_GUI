@@ -1,0 +1,928 @@
+import { Button, LineEdit, ComboBox, ScrollView } from "std-widgets.slint";
+
+// ---------- 数据结构 ----------
+export struct UploadItem {
+    filename: string,
+    size_text: string,
+    url: string,
+    thumb: image,
+    uploaded_at: string,
+}
+
+// 待上传队列项
+export struct PendingItem {
+    filename: string,
+    size_text: string,
+    thumb: image,
+    local_path: string,
+}
+
+export global AppState {
+    in-out property <[UploadItem]> items;
+    in-out property <[PendingItem]> pending-items;
+    in-out property <string> api-key;
+    in-out property <bool> busy;
+    in-out property <bool> uploading;
+    in-out property <int> upload-total;
+    in-out property <int> upload-done;
+    in-out property <bool> dark-mode;
+    in-out property <string> toast-text;
+    in-out property <bool> toast-visible;
+    in-out property <int> expiration-index;
+
+    callback choose-files();
+    callback choose-folder();
+    callback start-upload();
+    callback save-key(string);
+    callback copy-all(string);
+    callback clear-history();
+    callback clear-pending();
+    callback toggle-dark-mode();
+    callback open-link(string);
+    callback preview-item(int);
+    callback remove-pending(int);
+}
+
+// ---------- 复制菜单项 ----------
+component MenuItem inherits Rectangle {
+    in property <bool> dark;
+    in property <string> text;
+    callback clicked;
+
+    function text-color() -> color {
+        if dark { return #e8eaed; }
+        return #1c2128;
+    }
+    function item-hover() -> color {
+        if dark { return #2c3140; }
+        return #e8ecf2;
+    }
+
+    width: 180px;
+    height: 34px;
+
+    // 背景容器（用于 hover 高亮）
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        background: touch.has-hover ? item-hover() : transparent;
+        border-radius: 4px;
+    }
+
+    Text {
+        x: 12px;
+        y: 0;
+        width: parent.width - 12px;
+        height: 100%;
+        text: root.text;
+        color: text-color();
+        font-size: 13px;
+        vertical-alignment: center;
+        horizontal-alignment: left;
+    }
+    touch := TouchArea {
+        width: 100%;
+        height: 100%;
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+// ---------- 单条上传记录 ----------
+component UploadRow inherits Rectangle {
+    in property <bool> dark;
+    in property <int> index;
+    in property <UploadItem> item;
+    callback open-link(string);
+
+    function card-bg() -> color {
+        if dark { return #181b24; }
+        return #ffffff;
+    }
+    function hover-bg() -> color {
+        if dark { return #20242f; }
+        return #f5f7fa;
+    }
+    function row-border() -> color {
+        if dark { return #262a35; }
+        return #d8dde6;
+    }
+    function primary-text() -> color {
+        if dark { return #e8eaed; }
+        return #1c2128;
+    }
+    function secondary-text() -> color {
+        if dark { return #7c8494; }
+        return #5c6472;
+    }
+    function link-text() -> color {
+        if dark { return #5b8def; }
+        return #2563eb;
+    }
+    function thumb-bg() -> color {
+        if dark { return #10131a; }
+        return #e2e6ee;
+    }
+
+    height: 76px;
+    border-radius: 12px;
+    background: hover.pressed || hover.has-hover ? hover-bg() : card-bg();
+    border-width: 1px;
+    border-color: row-border();
+
+    hover := TouchArea {
+        width: 100%;
+        height: 100%;
+        enabled: true;
+    }
+
+    HorizontalLayout {
+        padding: 10px;
+        spacing: 14px;
+
+        Rectangle {
+            width: 52px;
+            height: 52px;
+            border-radius: 10px;
+            background: thumb-bg();
+            clip: true;
+            Image {
+                source: item.thumb;
+                width: 100%;
+                height: 100%;
+                image-fit: cover;
+            }
+        }
+
+        VerticalLayout {
+            spacing: 4px;
+            width: 150px;
+            Text {
+                text: item.filename;
+                color: primary-text();
+                font-size: 14px;
+                overflow: elide;
+            }
+            Text {
+                text: item.size_text;
+                color: secondary-text();
+                font-size: 12px;
+            }
+            Text {
+                text: item.uploaded_at;
+                color: secondary-text();
+                font-size: 11px;
+            }
+        }
+
+        Rectangle {
+            horizontal-stretch: 1;
+            Text {
+                text: item.url;
+                color: link-text();
+                font-size: 12px;
+                overflow: elide;
+                vertical-alignment: center;
+                TouchArea {
+                    width: 100%;
+                    height: 100%;
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.open-link(item.url);
+                    }
+                }
+            }
+        }
+
+    }
+}
+
+// ---------- 待上传缩略图（网格项） ----------
+component PendingThumb inherits Rectangle {
+    in property <bool> dark;
+    in property <int> index;
+    in property <PendingItem> item;
+    callback preview-requested(int);
+    callback remove-requested(int);
+
+    function card-bg() -> color {
+        if dark { return #181b24; }
+        return #ffffff;
+    }
+    function hover-bg() -> color {
+        if dark { return #20242f; }
+        return #f5f7fa;
+    }
+    function card-border() -> color {
+        if dark { return #262a35; }
+        return #d8dde6;
+    }
+    function hover-border() -> color {
+        if dark { return #4a8def; }
+        return #2563eb;
+    }
+    function primary-text() -> color {
+        if dark { return #e8eaed; }
+        return #1c2128;
+    }
+    function secondary-text() -> color {
+        if dark { return #7c8494; }
+        return #5c6472;
+    }
+    function thumb-bg() -> color {
+        if dark { return #10131a; }
+        return #e2e6ee;
+    }
+    function del-bg() -> color {
+        if dark { return #e05555; }
+        return #d84a4a;
+    }
+
+    width: 180px;
+    height: 180px;
+    border-radius: 12px;
+    background: hover.pressed || hover.has-hover ? hover-bg() : card-bg();
+    border-width: 1px;
+    border-color: hover.has-hover ? hover-border() : card-border();
+    clip: true;
+
+    hover := TouchArea {
+        // 整个卡片都触发 hover（必须显式 width/height 才会生效）
+        width: 100%;
+        height: 100%;
+        enabled: true;
+    }
+
+    VerticalLayout {
+        spacing: 6px;
+        padding: 8px;
+
+        // 缩略图区域（点击预览）
+        Rectangle {
+            width: 100%;
+            height: 120px;
+            border-radius: 8px;
+            background: thumb-bg();
+            clip: true;
+
+            // 缩略图层（不接收事件，让上层 TouchArea 处理）
+            Image {
+                source: item.thumb;
+                width: 100%;
+                height: 100%;
+                image-fit: cover;
+            }
+
+            // 点击预览 TouchArea：覆盖缩略图（不含删除按钮区域，点击触发预览）
+            thumb-touch := TouchArea {
+                width: 100%;
+                height: 100%;
+                mouse-cursor: pointer;
+                clicked => {
+                    root.preview-requested(index);
+                }
+            }
+
+            // 删除按钮：覆盖缩略图右上角，始终显示
+            // 声明在 thumb-touch 之后，确保在最上层，能拦截点击
+            Rectangle {
+                x: parent.width - 32px;
+                y: 4px;
+                width: 26px;
+                height: 26px;
+                border-radius: 13px;
+                background: del-bg();
+                del-touch := TouchArea {
+                    width: 100%;
+                    height: 100%;
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.remove-requested(index);
+                    }
+                }
+                Text {
+                    text: "×";
+                    color: #ffffff;
+                    font-size: 16px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        // 文件名 + 大小（不在缩略图 Rectangle 内，悬停也能响应）
+        Text {
+            text: item.filename;
+            color: primary-text();
+            font-size: 12px;
+            overflow: elide;
+            horizontal-alignment: left;
+        }
+        Text {
+            text: item.size_text;
+            color: secondary-text();
+            font-size: 11px;
+            horizontal-alignment: left;
+        }
+    }
+}
+
+// ---------- 主窗口 ----------
+export component MainWindow inherits Window {
+    title: "ImgBB Manager";
+    width: 820px;
+    height: 720px;
+    background: AppState.dark-mode ? #0f1218 : #f2f4f8;
+    // 使用系统中文字体，确保 std-widgets 控件（按钮、输入框等）与自定义 UI 字体一致
+    default-font-family: "Microsoft YaHei UI, Segoe UI, sans-serif";
+    default-font-size: 14px;
+
+    in-out property <string> app-version: "v0.1.0";
+    in-out property <bool> copy-all-visible: false;
+    in-out property <length> copy-menu-x: 0px;
+    in-out property <length> copy-menu-y: 0px;
+    in-out property <bool> preview-visible: false;
+    in-out property <image> preview-image;
+
+    function bg-color() -> color {
+        if AppState.dark-mode { return #0f1218; }
+        return #f2f4f8;
+    }
+    function primary-text() -> color {
+        if AppState.dark-mode { return #e8eaed; }
+        return #1c2128;
+    }
+    function secondary-text() -> color {
+        if AppState.dark-mode { return #7c8494; }
+        return #5c6472;
+    }
+    function muted-text() -> color {
+        if AppState.dark-mode { return #4a5162; }
+        return #8a93a5;
+    }
+    function drop-bg() -> color {
+        if AppState.dark-mode { return #141821; }
+        return #f8fafc;
+    }
+    function drop-bg-hover() -> color {
+        if AppState.dark-mode { return #171a24; }
+        return #f0f4ff;
+    }
+    function drop-border() -> color {
+        if AppState.dark-mode { return #2c313d; }
+        return #c8ced9;
+    }
+    function list-bg() -> color {
+        if AppState.dark-mode { return #12151d; }
+        return #e9edf3;
+    }
+    function list-border() -> color {
+        if AppState.dark-mode { return #1f232e; }
+        return #d8dde6;
+    }
+    function menu-bg() -> color {
+        if AppState.dark-mode { return #1e222d; }
+        return #ffffff;
+    }
+    function menu-border() -> color {
+        if AppState.dark-mode { return #333948; }
+        return #d8dde6;
+    }
+    function menu-shadow() -> color {
+        if AppState.dark-mode { return #00000080; }
+        return #00000020;
+    }
+    function progress-track() -> color {
+        if AppState.dark-mode { return #232733; }
+        return #e2e6ee;
+    }
+    function progress-fill() -> color {
+        if AppState.dark-mode { return #4f8cf7; }
+        return #2563eb;
+    }
+    function toast-bg() -> color {
+        if AppState.dark-mode { return #222633; }
+        return #1f2937;
+    }
+    function toast-border() -> color {
+        if AppState.dark-mode { return #3a4050; }
+        return #374151;
+    }
+    function theme-btn-bg() -> color {
+        if AppState.dark-mode { return #2c313d; }
+        return #d8dde6;
+    }
+    function theme-btn-bg-pressed() -> color {
+        if AppState.dark-mode { return #4a5162; }
+        return #b8c0d0;
+    }
+    function theme-btn-border() -> color {
+        if AppState.dark-mode { return #3a4050; }
+        return #b8c0d0;
+    }
+    function link-text() -> color {
+        if AppState.dark-mode { return #5b8def; }
+        return #2563eb;
+    }
+
+    VerticalLayout {
+        padding: 20px;
+        spacing: 14px;
+
+        // 标题栏
+        HorizontalLayout {
+            spacing: 8px;
+            Rectangle {
+                width: 30px;
+                height: 30px;
+                border-radius: 8px;
+                background: @linear-gradient(135deg, #6c5ce7, #4f8cf7);
+                Text {
+                    text: "🖼";
+                    font-size: 17px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+            Text {
+                text: "ImgBB Manager";
+                color: primary-text();
+                font-size: 20px;
+                font-weight: 700;
+                vertical-alignment: center;
+                max-width: 190px;
+            }
+            Text {
+                text: root.app-version;
+                color: muted-text();
+                font-size: 12px;
+                vertical-alignment: center;
+            }
+            Rectangle { horizontal-stretch: 1; }
+            // api.imgbb.com 链接（点击打开官网）
+            Rectangle {
+                width: 110px;
+                height: 30px;
+                background: transparent;
+                link-touch := TouchArea {
+                    width: 100%;
+                    height: 100%;
+                    mouse-cursor: pointer;
+                    clicked => {
+                        AppState.open-link("https://api.imgbb.com");
+                    }
+                }
+                Text {
+                    text: "api.imgbb.com";
+                    color: link-text();
+                    font-size: 12px;
+                    vertical-alignment: center;
+                    horizontal-alignment: center;
+                }
+            }
+            // 主题切换按钮（圆形图标按钮，位于右上角）
+            Rectangle {
+                width: 36px;
+                height: 36px;
+                border-radius: 18px;
+                background: btn-touch.pressed ? theme-btn-bg-pressed() : theme-btn-bg();
+                border-width: 1px;
+                border-color: theme-btn-border();
+                btn-touch := TouchArea {
+                    width: 100%;
+                    height: 100%;
+                    mouse-cursor: pointer;
+                    clicked => {
+                        AppState.toggle-dark-mode();
+                    }
+                }
+                Text {
+                    text: AppState.dark-mode ? "日" : "夜";
+                    font-size: 14px;
+                    font-weight: 700;
+                    color: primary-text();
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        // API Key 区域
+        HorizontalLayout {
+            spacing: 10px;
+            Text {
+                text: "API Key";
+                color: secondary-text();
+                font-size: 13px;
+                width: 56px;
+                vertical-alignment: center;
+            }
+            api_input := LineEdit {
+                text <=> AppState.api-key;
+                input-type: InputType.password;
+                placeholder-text: "请输入 ImgBB API Key";
+                horizontal-stretch: 1;
+                // 输入后自动保存，无需点"保存"按钮
+                edited(text) => {
+                    AppState.save-key(text);
+                }
+            }
+            Text {
+                text: "过期时间";
+                color: secondary-text();
+                font-size: 13px;
+                vertical-alignment: center;
+            }
+            ComboBox {
+                model: ["永久", "1 天", "7 天", "30 天"];
+                current-index <=> AppState.expiration-index;
+                width: 120px;
+                // 选择后自动保存
+                selected(_) => {
+                    AppState.save-key(api_input.text);
+                }
+            }
+            Button {
+                text: "保存";
+                clicked => {
+                    AppState.save-key(api_input.text);
+                }
+            }
+        }
+
+        // 拖放/选择区域
+        Rectangle {
+            height: 130px;
+            border-radius: 16px;
+            border-width: 2px;
+            border-color: zone-touch.has-hover ? #6c5ce7 : drop-border();
+            background: zone-touch.has-hover ? drop-bg-hover() : drop-bg();
+
+            VerticalLayout {
+                spacing: 6px;
+                padding: 16px;
+                Text {
+                    text: AppState.uploading ? "正在上传…" : "添加图片到待上传列表";
+                    color: primary-text();
+                    font-size: 16px;
+                    horizontal-alignment: center;
+                }
+                Text {
+                    text: "支持 PNG / JPG / GIF / WEBP / BMP / SVG / TIFF / HEIC / AVIF 等，单张最大 32 MB";
+                    color: secondary-text();
+                    font-size: 12px;
+                    horizontal-alignment: center;
+                }
+                Text {
+                    text: "或";
+                    color: muted-text();
+                    font-size: 12px;
+                    horizontal-alignment: center;
+                }
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 12px;
+                    Button {
+                        text: "选择图片";
+                        width: 140px;
+                        clicked => {
+                            AppState.choose-files();
+                        }
+                    }
+                    Button {
+                        text: "选择文件夹";
+                        width: 140px;
+                        clicked => {
+                            AppState.choose-folder();
+                        }
+                    }
+                }
+            }
+
+            zone-touch := TouchArea {
+                clicked => {
+                    AppState.choose-files();
+                }
+            }
+        }
+
+        // 待上传标题 + 进度 + 清空队列 + 开始上传按钮
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: "待上传";
+                color: primary-text();
+                font-size: 15px;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+            Text {
+                text: AppState.uploading
+                    ? "（已上传 " + AppState.upload-done + "/" + AppState.upload-total + "）"
+                    : (AppState.pending-items.length == 0 ? "（空）" : "（" + AppState.pending-items.length + " 张）");
+                color: muted-text();
+                font-size: 12px;
+                vertical-alignment: center;
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Button {
+                text: "清空队列";
+                enabled: AppState.pending-items.length > 0 && !AppState.uploading;
+                clicked => {
+                    AppState.clear-pending();
+                }
+            }
+            Button {
+                text: "开始上传";
+                enabled: AppState.pending-items.length > 0 && !AppState.uploading;
+                clicked => {
+                    AppState.start-upload();
+                }
+            }
+        }
+
+        // 上传进度条
+        Rectangle {
+            height: AppState.uploading ? 8px : 0px;
+            visible: AppState.uploading;
+            horizontal-stretch: 1;
+            border-radius: 4px;
+            background: progress-track();
+            clip: true;
+            Rectangle {
+                x: 0px;
+                width: parent.width * (AppState.upload-total <= 0
+                    ? 0
+                    : (AppState.upload-done * 100 / AppState.upload-total)) / 100;
+                height: 100%;
+                background: progress-fill();
+                border-radius: 4px;
+            }
+        }
+
+        // 待上传缩略图网格
+        Rectangle {
+            height: AppState.pending-items.length > 0 ? 195px : 0px;
+            visible: AppState.pending-items.length > 0;
+            border-radius: 12px;
+            background: list-bg();
+            border-width: 1px;
+            border-color: list-border();
+            clip: true;
+
+            ScrollView {
+                width: 100%;
+                height: 100%;
+
+                GridLayout {
+                    padding: 10px;
+                    spacing: 12px;
+                    // 每行 4 列（窗口 820 - 40 padding = 780，4 * 180 + 3 * 12 = 756 合适）
+                    for item[index] in AppState.pending-items : PendingThumb {
+                        row: index / 4;
+                        col: Math.mod(index, 4);
+                        dark: AppState.dark-mode;
+                        item: item;
+                        index: index;
+                        preview-requested(idx) => {
+                            AppState.preview-item(idx);
+                        }
+                        remove-requested(idx) => {
+                            AppState.remove-pending(idx);
+                        }
+                    }
+                }
+            }
+        }
+
+        // 上传记录标题
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: "上传记录";
+                color: primary-text();
+                font-size: 15px;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Button {
+                text: "复制全部";
+                enabled: AppState.items.length > 0;
+                clicked => {
+                    // 菜单右边缘对齐按钮左边缘：x = 按钮绝对位置 - 菜单宽度 + 按钮宽度
+                    // 但更直观：菜单紧贴按钮下方，左对齐到按钮左边缘，溢出窗口时右移
+                    let btn-x = self.absolute-position.x;
+                    let menu-width = 240px;
+                    let right-edge = btn-x + menu-width;
+                    // 如果菜单右边缘超过窗口右边界，左移让其右对齐按钮左边缘
+                    if right-edge > root.width - 4px {
+                        root.copy-menu-x = btn-x + self.width - menu-width;
+                    } else {
+                        root.copy-menu-x = btn-x;
+                    }
+                    root.copy-menu-y = self.absolute-position.y + self.height + 4px;
+                    root.copy-all-visible = true;
+                }
+            }
+            Button {
+                text: "清空记录";
+                clicked => {
+                    AppState.clear-history();
+                }
+            }
+        }
+
+        // 记录列表
+        Rectangle {
+            horizontal-stretch: 1;
+            border-radius: 12px;
+            background: list-bg();
+            border-width: 1px;
+            border-color: list-border();
+            clip: true;
+
+            ScrollView {
+                width: 100%;
+                height: 100%;
+
+                VerticalLayout {
+                    padding: 8px;
+                    spacing: 8px;
+
+                    for item[index] in AppState.items : UploadRow {
+                        dark: AppState.dark-mode;
+                        item: item;
+                        index: index;
+                        open-link(url) => {
+                            AppState.open-link(url);
+                        }
+                    }
+
+                    if AppState.items.length == 0 : VerticalLayout {
+                        padding: 40px;
+                        Text {
+                            text: "暂无上传记录，拖入或选择图片开始吧";
+                            color: muted-text();
+                            font-size: 13px;
+                            horizontal-alignment: center;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ---------- 图片预览（全屏遮罩）----------
+    preview-overlay := Rectangle {
+        visible: root.preview-visible;
+        width: 100%;
+        height: 100%;
+        background: #000000b0;
+
+        // 点击任意处关闭（先声明，内容在其上层）
+        TouchArea {
+            width: 100%;
+            height: 100%;
+            clicked => {
+                root.preview-visible = false;
+            }
+        }
+
+        // 居中预览图
+        Rectangle {
+            width: root.width - 160px;
+            height: root.height - 160px;
+            x: 80px;
+            y: 80px;
+            border-radius: 12px;
+            background: menu-bg();
+            border-width: 1px;
+            border-color: menu-border();
+            clip: true;
+
+            Image {
+                source: root.preview-image;
+                width: 100%;
+                height: 100%;
+                image-fit: contain;
+            }
+        }
+
+        // 关闭按钮（在最上层）
+        Button {
+            text: "关闭";
+            x: root.width - 110px;
+            y: 96px;
+            width: 80px;
+            height: 32px;
+            clicked => {
+                root.preview-visible = false;
+            }
+        }
+    }
+
+    // ---------- 批量复制菜单（overlay，锚定按钮左下角弹出）----------
+    // 全屏遮罩：点击空白关闭 + 拦截 hover 穿透到下层
+    TouchArea {
+        enabled: root.copy-all-visible;
+        width: 100%;
+        height: 100%;
+        visible: root.copy-all-visible;
+        mouse-cursor: default;
+        clicked => {
+            root.copy-all-visible = false;
+        }
+    }
+    Rectangle {
+        width: 240px;
+        height: 4 * 38px + 16px + 34px;
+        x: root.copy-menu-x;
+        y: root.copy-menu-y;
+        visible: root.copy-all-visible;
+        border-radius: 12px;
+        background: menu-bg();
+        border-width: 1px;
+        border-color: menu-border();
+        drop-shadow-offset-x: 0px;
+        drop-shadow-offset-y: 8px;
+        drop-shadow-blur: 24px;
+        drop-shadow-color: menu-shadow();
+
+        VerticalLayout {
+            padding: 10px;
+            spacing: 4px;
+
+            Text {
+                text: "复制全部记录";
+                color: primary-text();
+                font-size: 14px;
+                font-weight: 700;
+                vertical-alignment: center;
+            }
+            Text {
+                text: "共 " + AppState.items.length + " 条，选择格式";
+                color: secondary-text();
+                font-size: 12px;
+            }
+
+            MenuItem {
+                dark: AppState.dark-mode;
+                text: "复制原图链接";
+                clicked => {
+                    AppState.copy-all("url");
+                    root.copy-all-visible = false;
+                }
+            }
+            MenuItem {
+                dark: AppState.dark-mode;
+                text: "复制 BBCode";
+                clicked => {
+                    AppState.copy-all("bbcode");
+                    root.copy-all-visible = false;
+                }
+            }
+            MenuItem {
+                dark: AppState.dark-mode;
+                text: "复制 HTML";
+                clicked => {
+                    AppState.copy-all("html");
+                    root.copy-all-visible = false;
+                }
+            }
+            MenuItem {
+                dark: AppState.dark-mode;
+                text: "复制 Markdown";
+                clicked => {
+                    AppState.copy-all("markdown");
+                    root.copy-all-visible = false;
+                }
+            }
+        }
+    }
+
+    // ---------- Toast ----------
+    Rectangle {
+        x: (parent.width - 240px) / 2;
+        y: parent.height - 70px;
+        width: 240px;
+        height: 40px;
+        visible: AppState.toast-visible;
+        border-radius: 20px;
+        background: toast-bg();
+        border-width: 1px;
+        border-color: toast-border();
+        opacity: AppState.toast-visible ? 1.0 : 0.0;
+
+        Text {
+            text: AppState.toast-text;
+            color: #a5efb5;
+            font-size: 13px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+}

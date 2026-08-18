@@ -1,0 +1,36 @@
+# Rust 构建产物
+/msvc_x64
+/gnu_x64
+/target
+**/*.rs.bk
+*.pdb
+
+# IDE 配置
+/.idea
+/.vscode
+*.iml
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+
+# 运行时数据（本地配置/历史记录）
+config.json
+history.json
+/thumbs
+
+# 临时文件
+*.tmp
+*.log
+~$*
+*.swp
+
+# 截图等辅助产物
+/*.png
+/*.jpg
+/*.bmp
+
+# 系统文件
+.DS_Store
+Thumbs.db
+desktop.ini

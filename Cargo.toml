@@ -1,0 +1,32 @@
+[package]
+name = "imgbb-manager"
+version = "0.1.0"
+edition = "2021"
+description = "ImgBB 图片上传管理工具 - 单文件、体积小、界面现代"
+license = "MIT"
+
+[build-dependencies]
+slint-build = "1.17"
+winres = "0.1"
+
+[dependencies]
+slint = { version = "1.17", features = ["unstable-winit-030", "raw-window-handle-06"] }
+raw-window-handle = "0.6"
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "multipart", "json"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rfd = "0.17"
+arboard = "3"
+base64 = "0.22"
+dirs = "6"
+dark-light = "2"
+image = { version = "0.25", default-features = false, features = ["ico", "png", "bmp", "jpeg", "webp", "gif"] }
+futures = "0.3"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
