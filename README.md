@@ -105,12 +105,12 @@ rustup run stable-x86_64-pc-windows-msvc cargo build --release
 
 仓库内置 `.github/workflows/build.yml`，在 `windows-latest` 上自动构建并压缩产物：
 
-- **触发**：仅 `workflow_dispatch`（手动触发，push 不触发构建）；触发时可**手动输入发布版本号**（必填，如 `1.1.0`）。
-- **版本同步**：构建前将输入版本号写入 `Cargo.toml` 的 `version` 字段，产物 exe 的「文件版本 / 产品版本」随之保持一致（`build.rs` 读取 `CARGO_PKG_VERSION` 注入 Windows 版本资源）。
+- **触发**：仅 `workflow_dispatch`（手动触发，push 不触发构建）；触发时可**手动输入发布版本号**（必填，**支持任意格式**，如 `1.1.0`、`2026.08.19`、`v2.0-beta`）。
+- **版本号解耦**：输入版本通过 `RELEASE_VERSION` 环境变量注入 `build.rs`，写入 exe 的「文件版本 / 产品版本」（Windows 版本资源为字符串，无格式限制）；**不写入 `Cargo.toml`**，避免 `2026.08.19` 这类带前导零的版本被 Cargo 的 semver 校验拒绝（`invalid leading zero`）。本地构建未设置该变量时自动回退 `CARGO_PKG_VERSION`。
 - **工具链**：`dtolnay/rust-toolchain@stable`，目标 `x86_64-pc-windows-msvc`；Cargo 依赖与 `target` 走 `actions/cache` 缓存。
 - **构建**：`cargo build --release --target x86_64-pc-windows-msvc`。
 - **压缩**：运行时拉取最新 UPX，对 `imgbb-manager.exe` 执行 `upx --best --lzma` 进一步瘦身。
-- **产物**：重命名为 `imgbb-manager-v<版本号>.exe`，经 `actions/upload-artifact@v6` 上传（artifact 名同样带版本号）。
+- **产物**：重命名为 `imgbb-manager-<版本号>.exe`，经 `actions/upload-artifact@v6` 上传（artifact 名同样带版本号）。
 
 > 说明：本地构建可用 `build-release.ps1`（已含 UPX 步骤）；CI 与之等价，只是运行在云端 runner 上。
 

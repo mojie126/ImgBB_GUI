@@ -12,8 +12,10 @@ name: Build Windows Release (UPX)
 env:
     CARGO_TERM_COLOR: always
     TARGET: x86_64-pc-windows-msvc
-    # 手动输入的发布版本号，贯穿「同步 Cargo.toml → 构建 → 产物重命名 → artifact」
-    VERSION: ${{ inputs.version }}
+    # 手动输入的发布版本号：支持任意格式（如 2026.08.19 / 1.1.0 / v2.0-beta），
+    # 仅用于产物重命名、artifact 命名与 exe 版本资源；
+    # 不写入 Cargo.toml（避免 semver 前导零校验导致构建失败，如 2026.08.19）
+    RELEASE_VERSION: ${{ inputs.version }}
 
 jobs:
     build:
@@ -32,14 +34,6 @@ jobs:
             -   name: checkout code
                 uses: actions/checkout@v6
 
-            -   name: sync version to Cargo.toml
-                shell: pwsh
-                run: |
-                    $content = Get-Content Cargo.toml -Raw
-                    $content = $content -replace '^version = ".*"', "version = `"${{ inputs.version }}`""
-                    Set-Content Cargo.toml $content -Encoding UTF8 -NoNewline
-                    Get-Content Cargo.toml -TotalCount 3
-
             -   name: setup rust toolchain
                 uses: dtolnay/rust-toolchain@stable
                 with:
@@ -57,6 +51,9 @@ jobs:
                         ${{ runner.os }}-cargo-${{ env.TARGET }}-
 
             -   name: build release
+                env:
+                    # 供 build.rs 注入 exe 版本资源（任意格式，如 2026.08.19）
+                    RELEASE_VERSION: ${{ inputs.version }}
                 run: cargo build --release --target ${{ env.TARGET }}
 
             -   name: download upx
@@ -79,12 +76,12 @@ jobs:
                 shell: pwsh
                 run: |
                     $exe = "target\${{ env.TARGET }}\release\imgbb-manager.exe"
-                    $dest = "target\${{ env.TARGET }}\release\imgbb-manager-v${{ inputs.version }}.exe"
+                    $dest = "target\${{ env.TARGET }}\release\imgbb-manager-${{ inputs.version }}.exe"
                     Move-Item -Path $exe -Destination $dest -Force
                     Get-Item $dest | Select-Object Name, Length
 
             -   name: upload artifact
                 uses: actions/upload-artifact@v6
                 with:
-                    name: imgbb-manager-v${{ inputs.version }}
-                    path: target/${{ env.TARGET }}/release/imgbb-manager-v${{ inputs.version }}.exe
+                    name: imgbb-manager-${{ inputs.version }}
+                    path: target/${{ env.TARGET }}/release/imgbb-manager-${{ inputs.version }}.exe
