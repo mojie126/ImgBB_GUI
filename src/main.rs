@@ -16,9 +16,12 @@ mod storage;
 // - 并发受线程池限制（不再每张图起一个 OS 线程）
 // - 完成后只更新对应行（ModelRc::set_row_data），避免每次重建整个列表模型
 // ============================================================
+/// 缩略图缓存映射：键 = "路径|边长"，值 = (RGBA 像素, 宽, 高)
+type ThumbCacheMap = std::collections::HashMap<String, (Vec<u8>, u32, u32)>;
+
 #[derive(Default)]
 struct ThumbCache {
-    map: Mutex<std::collections::HashMap<String, (Vec<u8>, u32, u32)>>,
+    map: Mutex<ThumbCacheMap>,
 }
 
 #[derive(Clone, Copy)]
@@ -104,7 +107,7 @@ fn update_thumb_row(
             let count = model.row_count();
             for i in 0..count {
                 if let Some(mut item) = model.row_data(i) {
-                    if item.local_path.to_string() == path_str {
+                    if item.local_path.as_str() == path_str.as_str() {
                         item.thumb = img;
                         model.set_row_data(i, item);
                         break;
@@ -120,7 +123,7 @@ fn update_thumb_row(
                     let items = batch.items;
                     for ii in 0..items.row_count() {
                         if let Some(mut item) = items.row_data(ii) {
-                            if item.local_path.to_string() == path_str {
+                            if item.local_path.as_str() == path_str.as_str() {
                                 item.thumb = img;
                                 items.set_row_data(ii, item);
                                 return;
@@ -335,7 +338,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let target = batch_id.to_string();
                 for bi in 0..model.row_count() {
                     if let Some(mut b) = model.row_data(bi) {
-                        if b.batch_id.to_string() == target {
+                        if b.batch_id.as_str() == target.as_str() {
                             b.expanded = !b.expanded;
                             model.set_row_data(bi, b);
                             break;
@@ -355,7 +358,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let history = storage::load_history(&data_dir_copy);
         let entries: Vec<&storage::HistoryEntry> = history
             .iter()
-            .filter(|e| batch_id.is_empty() || e.batch_id == batch_id.to_string())
+            .filter(|e| batch_id.is_empty() || e.batch_id.as_str() == batch_id.as_str())
             .collect();
         if entries.is_empty() {
             show_toast(&weak, "该分组没有可复制的记录");
@@ -537,7 +540,7 @@ fn append_history_item(window: &MainWindow, entry: &storage::HistoryEntry) {
     let mut target: Option<usize> = None;
     for bi in 0..bcount {
         if let Some(b) = model.row_data(bi) {
-            if b.batch_id.to_string() == entry.batch_id {
+            if b.batch_id.as_str() == entry.batch_id.as_str() {
                 target = Some(bi);
                 break;
             }
@@ -552,7 +555,7 @@ fn append_history_item(window: &MainWindow, entry: &storage::HistoryEntry) {
             vm.push(item);
         }
         let count = inner.row_count();
-        batch.label = format!("{} · {} 张", batch.ts_text.to_string(), count).into();
+        batch.label = format!("{} · {} 张", batch.ts_text, count).into();
         model.set_row_data(bi, batch);
     } else {
         // 新批次：插到最前（最新在上），默认展开
@@ -1047,6 +1050,15 @@ fn show_toast(weak: &slint::Weak<MainWindow>, msg: &str) {
 /// 仓库地址来自 Cargo.toml 的 repository 字段（运行时经 CARGO_PKG_REPOSITORY 读取）。
 /// 请求失败 / 解析失败 / 无新版本时静默，不打扰用户。
 fn spawn_update_check(weak: slint::Weak<MainWindow>, rt: &tokio::runtime::Handle) {
+    // 模拟模式：SIMULATE_UPDATE=1 时跳过网络请求，直接显示 NEW 徽标（用于本地预览效果）
+    if std::env::var("SIMULATE_UPDATE").map(|v| v == "1").unwrap_or(false) {
+        let _ = weak.upgrade_in_event_loop(move |w| {
+            w.global::<AppState>().set_update_available(true);
+            w.global::<AppState>()
+                .set_releases_url("https://github.com/mojie126/ImgBB_GUI/releases".into());
+        });
+        return;
+    }
     rt.spawn(async move {
         // 仓库 "owner/repo"，从 repository 字段（https://github.com/xxx/yyy）剥离出路径部分
         let repo = env!("CARGO_PKG_REPOSITORY")
@@ -1118,7 +1130,7 @@ fn set_window_dark_mode(window: &slint::Window, dark: bool) {
     let Ok(handle) = slint_handle.window_handle() else { return };
     let raw = handle.as_raw();
     let RawWindowHandle::Win32(win32) = raw else { return };
-    let hwnd = win32.hwnd.get() as isize;
+    let hwnd = win32.hwnd.get();
 
     // 20 = DWMWA_USE_IMMERSIVE_DARK_MODE (Win10 1903+ / Win11)
     // 19 = legacy 版本，部分 Win11 22H2 之前使用
