@@ -19,7 +19,26 @@
 | 本地缓存 | 缩略图缓存占用展示 + 一键清理 |
 | 格式嗅探 | 按文件头魔数解码，兼容扩展名与真实格式不符的文件（如 `.jpg` 实为 PNG） |
 | 启动居中 | 首次显示时按当前显示器物理像素居中（多显示器自适应） |
-| 更新检查 | 启动后异步查询 GitHub Releases，发现新版本时在版本号旁显示红色 `new` 徽标，点击跳转 Releases 页面（仓库地址由 `Cargo.toml` 的 `repository` 字段配置） |
+| 更新检查 | 启动后异步查询 GitHub Releases，发现新版本时在版本号旁显示红色 `new` 徽标，点击跳转 Releases 页面（仓库地址由 `Cargo.toml` 的 `repository` 字段配置；支持 `SIMULATE_UPDATE=1` 环境变量模拟，见下） |
+
+---
+
+## 模拟更新（本地预览 NEW 徽标）
+
+无需真实发布新版本，设置环境变量 `SIMULATE_UPDATE=1` 启动程序即可跳过网络检查、直接显示红色 `new` 徽标（点击仍跳转真实 Releases 页）。适用于开发期预览徽标效果，默认关闭不影响正常更新检查。
+
+```bash
+# Git Bash
+SIMULATE_UPDATE=1 ./target/release/imgbb-manager.exe
+
+# PowerShell
+$env:SIMULATE_UPDATE = "1"; .\target\release\imgbb-manager.exe
+
+# CMD
+set SIMULATE_UPDATE=1 && target\release\imgbb-manager.exe
+```
+
+恢复正常模式：重新启动程序时**不设置**该变量即可（真实查询 GitHub Releases，无新版本或请求失败时徽标不显示）。
 
 ---
 
