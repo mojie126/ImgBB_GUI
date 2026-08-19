@@ -5,8 +5,18 @@ export struct UploadItem {
     filename: string,
     size_text: string,
     url: string,
+    local_path: string,
     thumb: image,
     uploaded_at: string,
+}
+
+// 上传记录的一个批次（一次「开始上传」成功的记录归为一组）
+export struct HistoryBatch {
+    batch-id: string,
+    label: string,      // 例如 "2026-08-19 14:30 · 5 张"
+    ts-text: string,    // 批次代表时间（绝对时间文本，用于刷新标签）
+    expanded: bool,     // 是否展开（默认仅最新批次展开）
+    items: [UploadItem],
 }
 
 // 待上传队列项
@@ -18,7 +28,7 @@ export struct PendingItem {
 }
 
 export global AppState {
-    in-out property <[UploadItem]> items;
+    in-out property <[HistoryBatch]> items;
     in-out property <[PendingItem]> pending-items;
     in-out property <string> api-key;
     in-out property <bool> busy;
@@ -29,13 +39,26 @@ export global AppState {
     in-out property <string> toast-text;
     in-out property <bool> toast-visible;
     in-out property <int> expiration-index;
+    // 本地缩略图缓存占用展示
+    in-out property <string> cache-size-text;
+    in-out property <int> cache-count;
+    // 复制菜单状态（移至全局，供分组内的「复制」按钮与主「复制全部」共用）
+    in-out property <bool> copy-all-visible: false;
+    in-out property <length> copy-menu-x: 540px;
+    in-out property <length> copy-menu-y: 230px;
+    // 当前复制菜单针对的批次 ID（空字符串表示全部记录）
+    in-out property <string> copy-batch-id: "";
+    // 记录列表 ScrollView 的内容总高度（手动计算，因 Slint Flickable + for 循环不自动算 viewport-height）
+    in-out property <length> scroll-content-height: 0px;
 
     callback choose-files();
     callback choose-folder();
     callback start-upload();
     callback save-key(string);
-    callback copy-all(string);
+    callback copy-batch(string, string);
+    callback toggle-batch-expanded(string);
     callback clear-history();
+    callback clear-cache();
     callback clear-pending();
     callback toggle-dark-mode();
     callback open-link(string);
@@ -179,12 +202,15 @@ component UploadRow inherits Rectangle {
 
         Rectangle {
             horizontal-stretch: 1;
+            // 超长链接：width:100% + overflow:elide 确保完整填充可用空间并截断显示
             Text {
                 text: item.url;
                 color: link-text();
                 font-size: 12px;
                 overflow: elide;
+                horizontal-alignment: left;
                 vertical-alignment: center;
+                width: 100%;
                 TouchArea {
                     width: 100%;
                     height: 100%;
@@ -196,6 +222,128 @@ component UploadRow inherits Rectangle {
             }
         }
 
+    }
+}
+
+// ---------- 上传记录分组（按上传批次）----------
+component BatchGroup inherits Rectangle {
+    in property <bool> dark;
+    in property <HistoryBatch> batch;
+    callback open-link(string);
+
+    // 关键：限制高度，避免被父 VerticalLayout 拉伸（Rectangle builtin 的 layout_info
+// 硬编码 stretch=1.0；光设 vertical-stretch: 0 在 inherits Rectangle 的 component 上不可靠，
+// 因此用 min/max-height 双约束，layout 的 can_grow = max-size 受限就不分配 stretch 空间）
+    min-height: 52px;
+    max-height: batch.expanded ? (52px + batch.items.length * 84px) : 52px;
+
+    function section-bg() -> color {
+        if dark { return #161a23; }
+        return #eef1f6;
+    }
+    function header-text() -> color {
+        if dark { return #c2c8d4; }
+        return #3a4150;
+    }
+    function btn-bg() -> color {
+        if dark { return #2c313d; }
+        return #ffffff;
+    }
+    function btn-bg-pressed() -> color {
+        if dark { return #4a5162; }
+        return #e6eaf1;
+    }
+    function btn-border() -> color {
+        if dark { return #333948; }
+        return #cdd4df;
+    }
+
+    background: section-bg();
+    border-radius: 12px;
+    border-width: 1px;
+    border-color: btn-border();
+    clip: false;
+
+    VerticalLayout {
+        padding: 10px;
+        spacing: 8px;
+
+        // 分组标题栏：用 Rectangle + TouchArea 覆盖整行，点击标题文字、空白间隔均触发折叠；
+        // 复制按钮放在 TouchArea 之后声明，浮在上层，独立接收点击不被拦截
+        Rectangle {
+            vertical-stretch: 0;
+            min-height: 32px;
+            title-touch := TouchArea {
+                width: 100%;
+                height: 100%;
+                mouse-cursor: pointer;
+                clicked => {
+                    AppState.toggle-batch-expanded(batch.batch-id);
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                HorizontalLayout {
+                    spacing: 6px;
+                    Text {
+                        text: batch.expanded ? "▼" : "▶";
+                        color: header-text();
+                        font-size: 11px;
+                        vertical-alignment: center;
+                        width: 14px;
+                    }
+                    Text {
+                        text: batch.label;
+                        color: header-text();
+                        font-size: 13px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+            // 复制该批次：在 TouchArea 之上，独立点击
+            copy-btn := Button {
+                x: parent.width - self.width - 0px;
+                y: (parent.height - self.height) / 2;
+                text: "复制";
+                width: 64px;
+                height: 30px;
+                clicked => {
+                    AppState.copy-batch-id = batch.batch-id;
+                    let menu-h = 4 * 38px + 16px + 34px;
+                    let btn-x = self.absolute-position.x;
+                    let btn-y = self.absolute-position.y;
+                    let menu-w = 240px;
+                    let right-edge = btn-x + menu-w;
+                    if right-edge > root.width - 4px {
+                        AppState.copy-menu-x = btn-x + self.width - menu-w;
+                    } else {
+                        AppState.copy-menu-x = btn-x;
+                    }
+                    let desired-y = btn-y + self.height + 4px;
+                    if desired-y + menu-h > root.height - 10px {
+                        AppState.copy-menu-y = btn-y - menu-h - 4px;
+                    } else {
+                        AppState.copy-menu-y = desired-y;
+                    }
+                    AppState.copy-all-visible = true;
+                }
+            }
+        }
+
+        // 组内记录行（仅展开时渲染）
+        if batch.expanded : VerticalLayout {
+            spacing: 8px;
+            for item[index] in batch.items : UploadRow {
+                dark: root.dark;
+                item: item;
+                index: index;
+                open-link(url) => {
+                    root.open-link(url);
+                }
+            }
+        }
     }
 }
 
@@ -341,9 +489,6 @@ export component MainWindow inherits Window {
     default-font-size: 14px;
 
     in-out property <string> app-version: "v0.1.0";
-    in-out property <bool> copy-all-visible: false;
-    in-out property <length> copy-menu-x: 0px;
-    in-out property <length> copy-menu-y: 0px;
     in-out property <bool> preview-visible: false;
     in-out property <image> preview-image;
 
@@ -708,24 +853,43 @@ export component MainWindow inherits Window {
                 font-weight: 600;
                 vertical-alignment: center;
             }
+            Text {
+                text: "本地缓存 " + AppState.cache-size-text + " · " + AppState.cache-count + " 张";
+                color: muted-text();
+                font-size: 12px;
+                vertical-alignment: center;
+            }
             Rectangle { horizontal-stretch: 1; }
+            Button {
+                text: "清理缓存";
+                enabled: AppState.cache-count > 0;
+                clicked => {
+                    AppState.clear-cache();
+                }
+            }
             Button {
                 text: "复制全部";
                 enabled: AppState.items.length > 0;
                 clicked => {
-                    // 菜单右边缘对齐按钮左边缘：x = 按钮绝对位置 - 菜单宽度 + 按钮宽度
-                    // 但更直观：菜单紧贴按钮下方，左对齐到按钮左边缘，溢出窗口时右移
+                    // 复制全部：批次 ID 为空，菜单复用；定位到本按钮下方/上方（视溢出而定）
+                    AppState.copy-batch-id = "";
+                    let menu-w = 240px;
+                    let menu-h = 4 * 38px + 16px + 34px;
                     let btn-x = self.absolute-position.x;
-                    let menu-width = 240px;
-                    let right-edge = btn-x + menu-width;
-                    // 如果菜单右边缘超过窗口右边界，左移让其右对齐按钮左边缘
+                    let btn-y = self.absolute-position.y;
+                    let right-edge = btn-x + menu-w;
                     if right-edge > root.width - 4px {
-                        root.copy-menu-x = btn-x + self.width - menu-width;
+                        AppState.copy-menu-x = btn-x + self.width - menu-w;
                     } else {
-                        root.copy-menu-x = btn-x;
+                        AppState.copy-menu-x = btn-x;
                     }
-                    root.copy-menu-y = self.absolute-position.y + self.height + 4px;
-                    root.copy-all-visible = true;
+                    let desired-y = btn-y + self.height + 4px;
+                    if desired-y + menu-h > root.height - 10px {
+                        AppState.copy-menu-y = btn-y - menu-h - 4px;
+                    } else {
+                        AppState.copy-menu-y = desired-y;
+                    }
+                    AppState.copy-all-visible = true;
                 }
             }
             Button {
@@ -748,15 +912,16 @@ export component MainWindow inherits Window {
             ScrollView {
                 width: 100%;
                 height: 100%;
+                // 手动指定 viewport-height（因 Slint Flickable + for 循环不自动算，见 issue #407）
+                viewport-height: AppState.scroll-content-height;
 
                 VerticalLayout {
                     padding: 8px;
                     spacing: 8px;
 
-                    for item[index] in AppState.items : UploadRow {
+                    for batch[index] in AppState.items : BatchGroup {
                         dark: AppState.dark-mode;
-                        item: item;
-                        index: index;
+                        batch: batch;
                         open-link(url) => {
                             AppState.open-link(url);
                         }
@@ -812,15 +977,29 @@ export component MainWindow inherits Window {
             }
         }
 
-        // 关闭按钮（在最上层）
-        Button {
-            text: "关闭";
-            x: root.width - 110px;
-            y: 96px;
-            width: 80px;
-            height: 32px;
-            clicked => {
-                root.preview-visible = false;
+        // 关闭按钮（在最上层，使用与待上传缩略图删除按钮一致的 × 圆形图标）
+        Rectangle {
+            x: root.width - 80px - 34px;
+            y: 84px;
+            width: 30px;
+            height: 30px;
+            border-radius: 15px;
+            background: #e05555;
+            close-touch := TouchArea {
+                width: 100%;
+                height: 100%;
+                mouse-cursor: pointer;
+                clicked => {
+                    root.preview-visible = false;
+                }
+            }
+            Text {
+                text: "×";
+                color: #ffffff;
+                font-size: 18px;
+                font-weight: 700;
+                horizontal-alignment: center;
+                vertical-alignment: center;
             }
         }
     }
@@ -828,21 +1007,21 @@ export component MainWindow inherits Window {
     // ---------- 批量复制菜单（overlay，锚定按钮左下角弹出）----------
     // 全屏遮罩：点击空白关闭 + 拦截 hover 穿透到下层
     TouchArea {
-        enabled: root.copy-all-visible;
+        enabled: AppState.copy-all-visible;
         width: 100%;
         height: 100%;
-        visible: root.copy-all-visible;
+        visible: AppState.copy-all-visible;
         mouse-cursor: default;
         clicked => {
-            root.copy-all-visible = false;
+            AppState.copy-all-visible = false;
         }
     }
     Rectangle {
         width: 240px;
         height: 4 * 38px + 16px + 34px;
-        x: root.copy-menu-x;
-        y: root.copy-menu-y;
-        visible: root.copy-all-visible;
+        x: AppState.copy-menu-x;
+        y: AppState.copy-menu-y;
+        visible: AppState.copy-all-visible;
         border-radius: 12px;
         background: menu-bg();
         border-width: 1px;
@@ -857,14 +1036,14 @@ export component MainWindow inherits Window {
             spacing: 4px;
 
             Text {
-                text: "复制全部记录";
+                text: AppState.copy-batch-id == "" ? "复制全部记录" : "复制该批次";
                 color: primary-text();
                 font-size: 14px;
                 font-weight: 700;
                 vertical-alignment: center;
             }
             Text {
-                text: "共 " + AppState.items.length + " 条，选择格式";
+                text: "选择格式";
                 color: secondary-text();
                 font-size: 12px;
             }
@@ -873,32 +1052,32 @@ export component MainWindow inherits Window {
                 dark: AppState.dark-mode;
                 text: "复制原图链接";
                 clicked => {
-                    AppState.copy-all("url");
-                    root.copy-all-visible = false;
+                    AppState.copy-batch(AppState.copy-batch-id, "url");
+                    AppState.copy-all-visible = false;
                 }
             }
             MenuItem {
                 dark: AppState.dark-mode;
                 text: "复制 BBCode";
                 clicked => {
-                    AppState.copy-all("bbcode");
-                    root.copy-all-visible = false;
+                    AppState.copy-batch(AppState.copy-batch-id, "bbcode");
+                    AppState.copy-all-visible = false;
                 }
             }
             MenuItem {
                 dark: AppState.dark-mode;
                 text: "复制 HTML";
                 clicked => {
-                    AppState.copy-all("html");
-                    root.copy-all-visible = false;
+                    AppState.copy-batch(AppState.copy-batch-id, "html");
+                    AppState.copy-all-visible = false;
                 }
             }
             MenuItem {
                 dark: AppState.dark-mode;
                 text: "复制 Markdown";
                 clicked => {
-                    AppState.copy-all("markdown");
-                    root.copy-all-visible = false;
+                    AppState.copy-batch(AppState.copy-batch-id, "markdown");
+                    AppState.copy-all-visible = false;
                 }
             }
         }

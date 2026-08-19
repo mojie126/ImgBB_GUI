@@ -52,6 +52,14 @@ pub async fn upload(api_key: &str, path: &Path, expiration: u64) -> Result<Uploa
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_else(|| "image.png".to_string());
 
+    // 仅取文件名主干（不含扩展名）作为 ImgBB 的 name 参数。
+    // 若把完整文件名（如 "1.jpg"）传给 name，ImgBB 会把其中的 "." 转成 "-"，
+    // 再追加检测到的扩展名，最终得到 "1-jpg.jpg" 这样的链接。
+    let name_stem = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| "image".to_string());
+
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(60))
         .build()
@@ -61,7 +69,7 @@ pub async fn upload(api_key: &str, path: &Path, expiration: u64) -> Result<Uploa
     let mut form = reqwest::multipart::Form::new()
         .text("key", api_key.to_string())
         .text("image", b64)
-        .text("name", filename.clone());
+        .text("name", name_stem.clone());
     if expiration > 0 {
         form = form.text("expiration", expiration.to_string());
     }

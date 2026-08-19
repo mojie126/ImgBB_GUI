@@ -9,6 +9,9 @@ pub struct HistoryEntry {
     pub size: u64,
     pub url: String,
     pub uploaded_at: i64,
+    /// 上传批次 ID：同一次「开始上传」成功记录共享同一 ID；旧记录为空字符串（归为一组）
+    #[serde(default)]
+    pub batch_id: String,
 }
 
 #[derive(Serialize, Deserialize, Default)]

@@ -1,0 +1,90 @@
+name: Build Windows Release (UPX)
+
+# 用引号包裹 on，避免 YAML 1.1 解析器把 on 当作布尔值 true
+"on":
+    workflow_dispatch:
+        inputs:
+            version:
+                description: 'Release version (e.g. 1.1.0)'
+                required: true
+                type: string
+
+env:
+    CARGO_TERM_COLOR: always
+    TARGET: x86_64-pc-windows-msvc
+    # 手动输入的发布版本号，贯穿「同步 Cargo.toml → 构建 → 产物重命名 → artifact」
+    VERSION: ${{ inputs.version }}
+
+jobs:
+    build:
+        runs-on: windows-latest
+
+        steps:
+            -   name: Print UTC+8 time
+                env:
+                    TZ: 'Asia/Shanghai'
+                run: |
+                    echo "Current time in UTC+8 is: $(date +'%Y-%m-%d %H:%M:%S')"
+            -   name: Print release version
+                run: |
+                    echo "Release version: ${{ inputs.version }}"
+
+            -   name: checkout code
+                uses: actions/checkout@v6
+
+            -   name: sync version to Cargo.toml
+                shell: pwsh
+                run: |
+                    $content = Get-Content Cargo.toml -Raw
+                    $content = $content -replace '^version = ".*"', "version = `"${{ inputs.version }}`""
+                    Set-Content Cargo.toml $content -Encoding UTF8 -NoNewline
+                    Get-Content Cargo.toml -TotalCount 3
+
+            -   name: setup rust toolchain
+                uses: dtolnay/rust-toolchain@stable
+                with:
+                    targets: ${{ env.TARGET }}
+
+            -   name: cache cargo
+                uses: actions/cache@v4
+                with:
+                    path: |
+                        ~/.cargo/registry
+                        ~/.cargo/git
+                        target
+                    key: ${{ runner.os }}-cargo-${{ env.TARGET }}-${{ hashFiles('**/Cargo.lock') }}
+                    restore-keys: |
+                        ${{ runner.os }}-cargo-${{ env.TARGET }}-
+
+            -   name: build release
+                run: cargo build --release --target ${{ env.TARGET }}
+
+            -   name: download upx
+                shell: pwsh
+                run: |
+                    $tag = (Invoke-RestMethod -Uri https://api.github.com/repos/upx/upx/releases/latest).tag_name
+                    $ver = $tag -replace '^v', ''
+                    $url = "https://github.com/upx/upx/releases/download/$tag/upx-$ver-win64.zip"
+                    Write-Host "Downloading UPX $tag ($url)"
+                    Invoke-WebRequest -Uri $url -OutFile upx.zip
+                    Expand-Archive -Path upx.zip -DestinationPath upx -Force
+                    $upxExe = Get-ChildItem -Path upx -Recurse -Filter upx.exe | Select-Object -First 1
+                    if (-not $upxExe) { throw "upx.exe not found after extraction" }
+                    echo $upxExe.DirectoryName | Out-File -Append -FilePath $env:GITHUB_PATH
+
+            -   name: compress binary with upx
+                run: upx --best --lzma target/${{ env.TARGET }}/release/imgbb-manager.exe
+
+            -   name: rename binary with version
+                shell: pwsh
+                run: |
+                    $exe = "target\${{ env.TARGET }}\release\imgbb-manager.exe"
+                    $dest = "target\${{ env.TARGET }}\release\imgbb-manager-v${{ inputs.version }}.exe"
+                    Move-Item -Path $exe -Destination $dest -Force
+                    Get-Item $dest | Select-Object Name, Length
+
+            -   name: upload artifact
+                uses: actions/upload-artifact@v6
+                with:
+                    name: imgbb-manager-v${{ inputs.version }}
+                    path: target/${{ env.TARGET }}/release/imgbb-manager-v${{ inputs.version }}.exe

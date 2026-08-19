@@ -6,8 +6,15 @@
 *.pdb
 
 # IDE 配置
-/.idea
-/.vscode
+.idea
+.vscode
+.zcode
+.workbuddy
+.claude
+.codex
+.codegraph
+.reasonix
+.kiro
 *.iml
 *.suo
 *.user
