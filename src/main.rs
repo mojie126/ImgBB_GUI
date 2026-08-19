@@ -429,6 +429,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         },
     );
 
+    // 异步检查 GitHub Releases 是否有新版本（请求失败或解析失败时静默，不影响使用）
+    let weak = window.as_weak();
+    let rt_check = rt_handle.clone();
+    spawn_update_check(weak, &rt_check);
+
     window.run()?;
     Ok(())
 }
@@ -1036,6 +1041,72 @@ fn show_toast(weak: &slint::Weak<MainWindow>, msg: &str) {
             });
         });
     });
+}
+
+/// 启动后异步检查 GitHub Releases 最新版本；发现新版本时显示 NEW 徽标（可跳转 Releases 页）。
+/// 仓库地址来自 Cargo.toml 的 repository 字段（运行时经 CARGO_PKG_REPOSITORY 读取）。
+/// 请求失败 / 解析失败 / 无新版本时静默，不打扰用户。
+fn spawn_update_check(weak: slint::Weak<MainWindow>, rt: &tokio::runtime::Handle) {
+    rt.spawn(async move {
+        // 仓库 "owner/repo"，从 repository 字段（https://github.com/xxx/yyy）剥离出路径部分
+        let repo = env!("CARGO_PKG_REPOSITORY")
+            .trim_start_matches("https://github.com/")
+            .trim_start_matches("http://github.com/")
+            .trim_end_matches('/')
+            .to_string();
+        if repo.is_empty() || !repo.contains('/') {
+            return;
+        }
+        let releases_url = format!("https://github.com/{repo}/releases");
+        let api_url = format!("https://api.github.com/repos/{repo}/releases/latest");
+
+        let client = match reqwest::Client::builder()
+            // GitHub API 要求携带 User-Agent，否则返回 403
+            .user_agent(format!("ImgBB-Manager/{}", env!("CARGO_PKG_VERSION")))
+            .timeout(std::time::Duration::from_secs(8))
+            .build()
+        {
+            Ok(c) => c,
+            Err(_) => return,
+        };
+        let body: Option<serde_json::Value> = match client.get(&api_url).send().await {
+            Ok(r) if r.status().is_success() => r.json().await.ok(),
+            _ => None,
+        };
+        // 优先取 tag_name（如 "v1.1.0"），其次 name 字段
+        let latest = body
+            .as_ref()
+            .and_then(|v| v.get("tag_name").and_then(|t| t.as_str()))
+            .or_else(|| body.as_ref().and_then(|v| v.get("name").and_then(|n| n.as_str())))
+            .map(|s| s.to_string());
+        let Some(latest) = latest else { return };
+        if !is_newer_version(&latest, env!("CARGO_PKG_VERSION")) {
+            return;
+        }
+        let _ = weak.upgrade_in_event_loop(move |w| {
+            w.global::<AppState>().set_update_available(true);
+            w.global::<AppState>().set_releases_url(releases_url.into());
+        });
+    });
+}
+
+/// 比较两个版本字符串；latest 比 current 新返回 true。
+/// 按 semver 三段（major.minor.patch，容忍 v 前缀）比较；
+/// Rust 的 u64 解析接受前导零，故日期版本（如 2026.08.19）也能正确比较；
+/// 无法解析（如预发布后缀 "1.0.0-beta.1"）时退化为字符串不相等即视为新版本。
+fn is_newer_version(latest: &str, current: &str) -> bool {
+    fn parse_triple(s: &str) -> Option<(u64, u64, u64)> {
+        let s = s.trim().trim_start_matches('v');
+        let mut it = s.split('.');
+        let major = it.next()?.trim().parse().ok()?;
+        let minor = it.next().unwrap_or("0").trim().parse().ok()?;
+        let patch = it.next().unwrap_or("0").trim().parse().ok()?;
+        Some((major, minor, patch))
+    }
+    match (parse_triple(latest), parse_triple(current)) {
+        (Some(a), Some(b)) => a > b,
+        _ => latest.trim() != current.trim(),
+    }
 }
 
 // ---------- Windows DWM 深色标题栏 ----------

@@ -50,6 +50,10 @@ export global AppState {
     in-out property <string> copy-batch-id: "";
     // 记录列表 ScrollView 的内容总高度（手动计算，因 Slint Flickable + for 循环不自动算 viewport-height）
     in-out property <length> scroll-content-height: 0px;
+    // 更新检查：发现新版本时为 true，并在版本号旁显示 NEW 徽标
+    in-out property <bool> update-available: false;
+    // 新版本 Releases 页面地址（点击 NEW 徽标跳转）
+    in-out property <string> releases-url: "";
 
     callback choose-files();
     callback choose-folder();
@@ -605,6 +609,30 @@ export component MainWindow inherits Window {
                 color: muted-text();
                 font-size: 12px;
                 vertical-alignment: center;
+            }
+            // NEW 徽标：检测到新版本时显示，点击跳转 Releases 页面
+            Rectangle {
+                visible: AppState.update-available;
+                width: 36px;
+                height: 18px;
+                border-radius: 9px;
+                background: new-touch.has-hover ? #f06666 : #e05555;
+                new-touch := TouchArea {
+                    width: 100%;
+                    height: 100%;
+                    mouse-cursor: pointer;
+                    clicked => {
+                        AppState.open-link(AppState.releases-url);
+                    }
+                }
+                Text {
+                    text: "new";
+                    color: #ffffff;
+                    font-size: 10px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
             }
             Rectangle { horizontal-stretch: 1; }
             // api.imgbb.com 链接（点击打开官网）

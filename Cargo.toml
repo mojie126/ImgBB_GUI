@@ -4,6 +4,8 @@ version = "0.1.0"
 edition = "2021"
 description = "ImgBB 图片上传管理工具 - 单文件、体积小、界面现代"
 license = "MIT"
+# 用于「更新检查」：运行时据此请求 GitHub Releases API 与跳转 Releases 页
+repository = "https://github.com/mojie126/ImgBB_GUI"
 
 [build-dependencies]
 slint-build = "1.17"
